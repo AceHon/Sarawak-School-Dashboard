@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Sarawak Pandai Dashboard</title>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <style>
+    body {
+      font-family: sans-serif;
+      margin: 0;
+      padding: 1rem;
+      background: #f9f9f9;
+    }
+    h1 {
+      color: #2c3e50;
+      text-align: center;
+    }
+    #map {
+      height: 70vh;
+      border-radius: 8px;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.1);
+      margin-top: 10px;
+    }
+  </style>
+</head>
+<body>
+  <h1>Sarawak Pandai Dashboard</h1>
+  <p>Geospatial visualization of Student & Teacher distribution</p>
+  <p>Visualization of Student & Teacher distribution in Sarawak</p>
+  <h3>Detailed School Data (All Users)</h3>
+
+  <div id="map"></div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+    // 30 distinct PPD colors
+    const ppdColors = {
+      'BARAM': '#1f77b4', 'BAU': '#ff7f0e', 'BELAGA': '#2ca02c', 'BETONG': '#d62728',
+      'BINTULU': '#9467bd', 'DALAT': '#8c564b', 'DARO': '#e377c2', 'JULAU': '#7f7f7f',
+      'KANOWIT': '#bcbd22', 'KAPIT': '#17becf', 'KUCHING': '#aec7e8', 'LAWAS': '#ffbb78',
+      'LIMBANG': '#98df8a', 'LUBOK ANTU': '#ff9896', 'LUNDU': '#c5b0d5', 'MARADONG': '#c49c94',
+      'MIRI': '#f7b6d2', 'MUKAH': '#c7c7c7', 'PADAWAN': '#dbdb8d', 'SAMARAHAN': '#9edae5',
+      'SARIKEI': '#8c6d31', 'SELANGAU': '#bd9e39', 'SERATOK': '#e7cb94', 'SERIAN': '#e7969c',
+      'SIBU': '#de9ed6', 'SIMUNJAN': '#7b4173', 'SONG': '#a55194', 'SRI AMAN': '#ce6dbd',
+      'SUBIS': '#9e9ac8', 'TATAU/SEBAUH': '#74a9cf'
+    };
+
+    const map = L.map('map').setView([2.5, 113.0], 7);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+    }).addTo(map);
+
+    let ppdLayer = null;
+    let schoolLayer = null;
+    let backControl = null;
+
+    // "Back to PPDs" button
+    const backButton = L.control({ position: 'topright' });
+    backButton.onAdd = function () {
+      const div = L.DomUtil.create('div', 'leaflet-bar leaflet-control');
+      div.innerHTML = '<button style="background:#fff; border:1px solid #ccc; padding:4px 8px; font-size:12px; cursor:pointer;">↺ Back to PPDs</button>';
+      div.onclick = () => {
+        if (ppdLayer) {
+          if (schoolLayer) {
+            map.removeLayer(schoolLayer);
+            schoolLayer = null;
+          }
+          if (!map.hasLayer(ppdLayer)) map.addLayer(ppdLayer);
+          map.setView([2.5, 113.0], 7);
+          if (backControl) {
+            map.removeControl(backControl);
+            backControl = null;
+          }
+        }
+      };
+      return div;
+    };
+
+    // Fetch data and initialize
+    fetch('/api/schools')
+      .then(res => res.json())
+      .then(schools => {
+        const validSchools = schools.filter(s => s.ppd && s.latitude && s.longitude);
+        const ppdGroups = {};
+        validSchools.forEach(s => {
+          if (!ppdGroups[s.ppd]) ppdGroups[s.ppd] = [];
+          ppdGroups[s.ppd].push(s);
+        });
+
+        window.ppdGroups = ppdGroups;
+        window.allSchools = validSchools;
+
+        updateMapFromZoom(map.getZoom());
+      });
+
+    // Switch view based on zoom level
+    function updateMapFromZoom(zoomLevel) {
+      if (ppdLayer) map.removeLayer(ppdLayer);
+      if (schoolLayer) map.removeLayer(schoolLayer);
+      if (backControl) {
+        map.removeControl(backControl);
+        backControl = null;
+      }
+
+      if (zoomLevel <= 9) {
+        // Show PPD clusters
+        ppdLayer = L.layerGroup();
+        Object.entries(window.ppdGroups || {}).forEach(([ppd, list]) => {
+          const count = list.length;
+          const color = ppdColors[ppd] || '#000000';
+          const center = [
+            list.reduce((sum, s) => sum + s.latitude, 0) / count,
+            list.reduce((sum, s) => sum + s.longitude, 0) / count
+          ];
+
+          const marker = L.circleMarker(center, {
+            radius: Math.max(15, Math.min(30, count / 2)),
+            color: color,
+            fillColor: color,
+            fillOpacity: 0.6,
+            weight: 2
+          }).bindPopup(`<b>${ppd}</b><br>Schools: ${count}`);
+
+          marker.on('click', () => {
+            map.setView(center, 10);
+          });
+
+          ppdLayer.addLayer(marker);
+        });
+        map.addLayer(ppdLayer);
+      } else {
+        // Show individual schools
+        schoolLayer = L.layerGroup();
+        (window.allSchools || []).forEach(s => {
+          const color = ppdColors[s.ppd] || '#000000';
+          const marker = L.circleMarker([s.latitude, s.longitude], {
+            radius: 6,
+            color: '#000',
+            fillColor: color,
+            fillOpacity: 0.8
+          }).bindPopup(`
+            <b>${s.school_name}</b><br>
+            ID: ${s.school_id}<br>
+            Type: ${s.school_type || 'N/A'}<br>
+            PPD: ${s.ppd}<br>
+            Location Code: ${s.location_code || 'N/A'}
+          `);
+          schoolLayer.addLayer(marker);
+        });
+        map.addLayer(schoolLayer);
+        backControl = backButton.addTo(map);
+      }
+    }
+
+    // Auto-switch on zoom
+    map.on('zoomend', () => {
+      updateMapFromZoom(map.getZoom());
+    });
+  </script>
+</body>
+</html>
